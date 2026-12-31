@@ -1,378 +1,291 @@
-/////////////////////////Transaction
+// Code your testbench here
+// or browse Example
 class transaction;
-  
   bit newd;
   rand bit op;
-  rand bit [7:0] din;
-  rand bit [6:0] addr;
+  rand bit [7:0]din;
+  rand bit [6:0]addr;
   bit [7:0] dout;
   bit done;
   bit busy;
   bit ack_err;
   
-  constraint addr_c { addr > 1; addr < 5; din > 1; din < 10; }
+  constraint rd_wr_c  {op dist {1 :/ 50 ,  0 :/ 50};}
+  constraint add { addr > 1; addr < 5; din > 1; din < 10;}
   
   
-  constraint rd_wr_c {
-    op dist {1 :/ 50 ,  0 :/ 50};
-  }
-  
-  
+  function transaction copy();
+    copy = new();
+    copy.newd = this.newd;
+    copy.op =  this.op;
+    copy.addr = this.addr;
+    copy.din = this.din;  
+    copy.dout = this.dout; 
+    copy.done = this.done;
+    copy.busy = this.busy;
+    copy.ack_err = this.ack_err;
+  endfunction
 endclass
 
-/////////////////////////Generator
 
 class generator;
-  
-  transaction tr;
+  transaction t;
+  event done;
+  event drvnext;
+  event sconext;
   mailbox #(transaction) mbxgd;
-  event done; ///gen completed sending requested no. of transaction
-  event drvnext; /// dr complete its wor;
-  event sconext; ///scoreboard complete its work
- 
-   int count = 0;
-  
-  function new( mailbox #(transaction) mbxgd);
+  mailbox #(transaction) mbxgs;
+  int count = 0;
+  function new( mailbox #(transaction) mbxgd,  mailbox #(transaction) mbxgs);
     this.mbxgd = mbxgd;   
-    tr =new();
+    this.mbxgs = mbxgs;
+    t =new();
   endfunction
   
-    task run();
-    
-    repeat(count) begin
-      assert(tr.randomize) else $error("Randomization Failed");
-      //tr.addr = 7'h12;
-      //tr.din  = 8'hff;
-      mbxgd.put(tr);
-      $display("[GEN]: op :%0d, addr : %0d, din : %0d", tr.op, tr.addr, tr.din);
+  task run();
+  repeat (count) begin 
+    assert(t.randomize()) else $error("Randomization failed");
+    $display("Generated data is %0d, %0d, %0d", t.op, t.addr, t.din);
+  mbxgd.put(t.copy());
       @(drvnext);
-      @(sconext);
-    end
-    -> done;
-  endtask
+  mbxgs.put(t.copy());
+        @(sconext);
+  end
   
-   
+  ->done;
+    
+  endtask
 endclass
-
-
-///////////////////////////////Driver
-
+ 
+interface dut_if;
+  logic clk;
+  logic reset;
+  logic newd;
+  logic op;
+  logic [7:0]din;
+  logic [7:0]dout;
+  logic [6:0]addr;
+  logic busy;
+  logic ack_err;
+  logic done;
+endinterface
 
 class driver;
-  
-  virtual i2c_if vif;
-  
-  transaction tr;
-  
+
+ transaction t;
+ mailbox #(transaction) mbxgd;
+  virtual dut_if i2c;
   event drvnext;
   
-  mailbox #(transaction) mbxgd;
-
-  
-  function new( mailbox #(transaction) mbxgd );
+  function new( mailbox #(transaction) mbxgd);
     this.mbxgd = mbxgd; 
+    t =new();
   endfunction
   
-  //////////////////Resetting System
+
+  
   task reset();
-    vif.rst <= 1'b1;
-    vif.newd <= 1'b0;
-    vif.op <= 1'b0;
-    vif.din <= 0;
-    vif.addr  <= 0;
-    repeat(10) @(posedge vif.clk);
-    vif.rst <= 1'b0;
-    $display("[DRV] : RESET DONE"); 
-    $display("---------------------------------"); 
+  	i2c.reset <= 1'b1;
+    i2c.newd <= 1'b0;
+    i2c.din <= 8'b0;
+    i2c.addr <= 7'b0;
+    i2c.op <= 1'b0;
+    repeat(10)@(posedge i2c.clk);
+    i2c.reset <= 1'b0;
+    $display("-------------Reset is done------------"); 
   endtask
+  
   
   task write();
-    vif.rst <= 1'b0;
-    vif.newd <= 1'b1;
-    vif.op <= 1'b0;
-    vif.din <= tr.din;
-    vif.addr  <= tr.addr;//7'h12;//;
-    repeat(5) @(posedge vif.clk);
-    vif.newd <= 1'b0;
-    @(posedge vif.done);
-    $display("[DRV] : OP: WR, ADDR:%0d, DIN : %0d", tr.addr, tr.din);    
-    vif.newd <= 1'b0;
-    
-
+    i2c.reset = 0;
+    i2c.newd <= 1;
+    i2c.op <= 1'b0;
+    i2c.addr <= t.addr;
+    i2c.din = t.din;
+    repeat (5) @(posedge i2c.clk);
+    i2c.newd = 1'b0;
+    @(posedge i2c.done);
+     i2c.newd = 1'b0;
+    $display("Driver Writing operation is done with data %0d, %0d, %0d", i2c.op, i2c.din, i2c.addr);    
   endtask
   
-   task read();
-    vif.rst <= 1'b0;
-    vif.newd <= 1'b1;
-    vif.op <= 1'b1;
-    vif.din <= 0;
-    vif.addr  <= tr.addr;//7'h12;//tr.addr;
-    repeat(5) @(posedge vif.clk);
-    vif.newd <= 1'b0;
-    @(posedge vif.done);
-    $display("[DRV] : OP: RD, ADDR:%0d, DOUT : %0d", tr.addr, vif.dout);    
+  task read();
+    i2c.reset = 0;
+    i2c.newd <= 1'b1;
+    i2c.op <= 1'b1;
+    i2c.addr <= t.addr;
+    i2c.din <= 0;
+     repeat (5) @(posedge i2c.clk);
+     i2c.newd = 1'b0;
+    @(posedge i2c.done);
+    $display("driver Reading operation is done with data %0d, %0d, %0d", i2c.op, i2c.din, i2c.addr);    
   endtask
   
   
   task run();
-    tr = new();
     forever begin
-      
-      mbxgd.get(tr);
-      
-     if(tr.op == 1'b0)
-       write();
-      else
-       read();
-      
-      ->drvnext;
+      mbxgd.get(t);
+    if (t.op == 1)
+    read();
+    else 
+      write();
+    -> drvnext;
     end
   endtask
-  
-    
-  
 endclass
-
-
-
-/////////////////////////////////////
-
-
-/* module tb;
-   
-  generator gen;
-  driver drv;
-  event next;
-  event done;
-  
-  mailbox #(transaction) mbxgd;
-  
-  i2c_if vif();
-  i2c_top dut (vif.clk, vif.rst,  vif.newd, vif.wr, vif.wdata, vif.addr, vif.rdata, vif.done);
- 
-  initial begin
-    vif.clk <= 0;
-  end
-  
-  always #5 vif.clk <= ~vif.clk;
-  
-  initial begin
-
-    mbxgd = new();
-    gen = new(mbxgd);
-    drv = new(mbxgd);
-    gen.count = 10;
-    drv.vif = vif;
     
-    drv.drvnext = next;
-    gen.drvnext = next;
-    
-  end
-  
-  initial begin
-    fork
-      drv.reset();
-      gen.run();
-      drv.run();
-    join_none  
-    wait(gen.done.triggered);
-    $finish();
-  end
-   
-  initial begin
-    $dumpfile("dump.vcd");
-    $dumpvars;   
-  end
- 
-   assign vif.sclk_ref = dut.e1.sclk_ref;
-   
-  
-endmodule
-
-*/
-
-//////////////////////////////////////monitor
-
 
 class monitor;
-    
-  virtual i2c_if vif; 
-  transaction tr;
+  virtual dut_if i2c;
+  transaction t;
   mailbox #(transaction) mbxms;
-
-
+  event scnext;
   
-
-  
-  function new( mailbox #(transaction) mbxms );
+  function new(mailbox #(transaction) mbxms);
     this.mbxms = mbxms;
+    t = new();
   endfunction
   
-  
   task run();
-    
-    tr = new();
-    
-    forever 
-    begin
-      //@(posedge vif.clk);
-      @(posedge vif.done);
-      tr.din = vif.din;
-      tr.addr = vif.addr;
-      tr.op = vif.op;
-      tr.dout = vif.dout;
-      repeat(5) @(posedge vif.clk);
-      mbxms.put(tr); 
-      $display("[MON] op:%0d, addr: %0d, din : %0d, dout:%0d", tr.op, tr.addr, tr.din, tr.dout);
-     end
-      
-    
+    forever begin
+      @(posedge i2c.done);
+  t.dout = i2c.dout;
+     t.addr = i2c.addr;
+  t.op = i2c.op;
+  t.din = i2c.din;
+  t.newd = i2c.newd;
+  t.busy = i2c.busy;
+  t.ack_err = i2c.ack_err;
+  t.done = i2c.done;
+       repeat (5) @(posedge i2c.clk);
+      mbxms.put(t.copy());
+  @(scnext);
+      $display("Collected data from dut and sent to SC : %0d, %0d, %0d, %0d", t.op, t.din, t.dout, t.addr);
+    end
   endtask
-  
 endclass
-///////////////////////////////////////////////////////////////
 
 class scoreboard;
-  
-  transaction tr;
-  
+  transaction td;
+  transaction tm;
   mailbox #(transaction) mbxms;
-  
+  mailbox #(transaction ) mbxgs;
   event sconext;
+  event scnext;
   
-  bit [7:0] temp;  
-  bit [7:0] mem[128] = '{default:0};
+  bit [7:0] mem_ref [128]; 
   
-
-  
-  function new( mailbox #(transaction) mbxms );
+  function new(mailbox #(transaction) mbxms, mailbox #(transaction ) mbxgs);
     this.mbxms = mbxms;
-    
-    for(int i = 0; i < 128; i++)
-     begin
-     mem[i] <= i;
-     end
-     
+    this.mbxgs = mbxgs;
+    td= new();
+    tm = new();
+    foreach (mem_ref[i]) mem_ref[i] = i; 
   endfunction
   
-  
   task run();
-
     forever begin
+      mbxms.get(tm);
+      mbxgs.get(td);
       
-      mbxms.get(tr);
-      temp = mem[tr.addr];
-                
-      
-      if(tr.op == 1'b0)
-                begin   
-                  mem[tr.addr] = tr.din;
-                  $display("[SCO]: DATA STORED -> ADDR : %0d DATA : %0d", tr.addr, tr.din);
-                  $display("-----------------------------------------------");
-                end
-       else 
-                begin
-                 
-                  if( (tr.dout == temp))// || (tr.dout == tr.addr) )
-                    $display("[SCO] :DATA READ -> Data Matched exp: %0d rec:%0d",temp,tr.dout);
-                 else
-                    $display("[SCO] :DATA READ -> DATA MISMATCHED exp: %0d rec:%0d",temp,tr.dout);
-                         
-                $display("-----------------------------------------------");
-               end
-  ->sconext;
-    end 
+      if (td.op == 0) begin
+      mem_ref[td.addr] = td.din;
+        if (tm.ack_err == 1'b0)
+          $display("[SCO] WRITE OK: mem[%0d] <= %0d", td.addr, td.din);
+        else
+          $display("[SCO] WRITE FAILED (no ACK) at addr %0d", td.addr);
+      end
+    else begin
+      if (tm.dout == mem_ref[td.addr])
+        $display("[SCO] READ MATCH: mem[%0d] = %0d", td.addr, tm.dout);
+        else
+          $display("[SCO] READ MISMATCH addr %0d: expected %0d, got %0d",
+                   td.addr, mem_ref[td.addr], tm.dout);
+    end
+      ->sconext;
+    ->scnext;
+    end
   endtask
-  
-  
 endclass
 
 
+class env;
+  generator g;
+  driver d;
+  monitor m;
+  scoreboard s;
+  
+ event drvnext;
+  event scnext;
+  event sconext;
+  
+  mailbox #(transaction) mbxgd;
+  mailbox #(transaction) mbxgs;
+  mailbox #(transaction) mbxms;
+  
+  virtual dut_if i2c;
+  
+  function new(virtual dut_if i2c);
+    this.i2c = i2c;
+    mbxgd = new();
+    mbxgs = new();
+    mbxms = new();
+    g = new(mbxgd, mbxgs);
+    d = new(mbxgd);
+    m = new(mbxms);
+    s = new(mbxms, mbxgs);
+    d.i2c = i2c;            
+    m.i2c = i2c;
+    g.drvnext = drvnext;  d.drvnext = drvnext;    
+    g.sconext = sconext;  s.sconext = sconext;
+    m.scnext  = scnext;   s.scnext  = scnext;
+  endfunction
+  
+  task pre_test();
+    d.reset();
+  endtask
+  
+  
+  task test();
+    fork
+    g.run();
+    d.run();
+    m.run();
+    s.run();
+    join_any
+  endtask
+  
+  task post_test();
+    wait(g.done.triggered);
+    $finish();
+  endtask
 
+
+task run();
+  pre_test();
+  test();
+  post_test();
+endtask
+
+endclass
 
 
 module tb;
-   
-  generator gen;
-  driver drv;
-  monitor mon;
-  scoreboard sco;
+  dut_if i2c();
+  i2c_top dut(i2c.clk, i2c.reset, i2c.newd, i2c.op, i2c.addr, i2c.din,
+              i2c.dout, i2c.busy, i2c.ack_err, i2c.done);  
   
-  
-  event nextgd;
-  event nextgs;
-
-  
-  mailbox #(transaction) mbxgd, mbxms;
- 
-  
-  i2c_if vif();
-  
-  i2c_top dut (vif.clk, vif.rst,  vif.newd, vif.op, vif.addr, vif.din, vif.dout, vif.busy, vif.ack_err, vif.done);
- 
+  initial i2c.clk <= 0;
+  always #5 i2c.clk <= ~i2c.clk;
+  env e;
   initial begin
-    vif.clk <= 0;
+    e = new(i2c);
+    e.g.count = 10;
+    e.run();
   end
-  
-  always #5 vif.clk <= ~vif.clk;
-  
-   initial begin
-   
-     
-    mbxgd = new();
-    mbxms = new();
-    
-    gen = new(mbxgd);
-    drv = new(mbxgd);
-    
-    mon = new(mbxms);
-    sco = new(mbxms);
-
-    gen.count = 20;
-  
-    drv.vif = vif;
-    mon.vif = vif;
-    
-    gen.drvnext = nextgd;
-    drv.drvnext = nextgd;
-    
-    gen.sconext = nextgs;
-    sco.sconext = nextgs;
-  
-   end
-  
-  task pre_test;
-  drv.reset();
-  endtask
-  
-  task test;
-    fork
-      gen.run();
-      drv.run();
-      mon.run();
-      sco.run();
-    join_any  
-  endtask
-  
-  
-  task post_test;
-    wait(gen.done.triggered);
-    $finish();    
-  endtask
-  
-  task run();
-    pre_test;
-    test;
-    post_test;
-  endtask
-  
-  initial begin
-    run();
-  end
-   
   initial begin
     $dumpfile("dump.vcd");
-    $dumpvars();   
+    $dumpvars;
   end
-   
 endmodule
+  
